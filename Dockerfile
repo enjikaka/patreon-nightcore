@@ -1,6 +1,9 @@
 FROM debian:bookworm-slim AS build
 
-ARG WASMTIME_VERSION=39.0.0
+ARG WASMTIME_VERSION=51.0.2
+# GitHub release asset digests for v51.0.2 (sha256 of the .tar.xz archives).
+ARG WASMTIME_SHA256_X86_64=e612cc8230a5c48671944e35d5f49ebe485c4280ab5caed201ec52b6e5f6ebfe
+ARG WASMTIME_SHA256_AARCH64=fdf4d72d805860fe370c1f97d4ff92558525f817a58d0f0020add8479bc6f875
 ARG WASM_TOOLS_VERSION=1.261.0
 
 RUN apt-get update \
@@ -8,11 +11,12 @@ RUN apt-get update \
   && rm -rf /var/lib/apt/lists/* \
   && arch="$(uname -m)" \
   && case "$arch" in \
-    x86_64) target="x86_64-linux" ;; \
-    aarch64|arm64) target="aarch64-linux" ;; \
+    x86_64) target="x86_64-linux"; sha="${WASMTIME_SHA256_X86_64}" ;; \
+    aarch64|arm64) target="aarch64-linux"; sha="${WASMTIME_SHA256_AARCH64}" ;; \
     *) echo "Unsupported architecture: $arch" >&2; exit 1 ;; \
   esac \
   && curl -fsSL "https://github.com/bytecodealliance/wasmtime/releases/download/v${WASMTIME_VERSION}/wasmtime-v${WASMTIME_VERSION}-${target}.tar.xz" -o /tmp/wasmtime.tar.xz \
+  && echo "${sha}  /tmp/wasmtime.tar.xz" | sha256sum -c - \
   && tar -xJf /tmp/wasmtime.tar.xz -C /tmp \
   && mv /tmp/wasmtime-v${WASMTIME_VERSION}-${target}/wasmtime /usr/local/bin/wasmtime \
   && curl -fsSL "https://github.com/bytecodealliance/wasm-tools/releases/download/v${WASM_TOOLS_VERSION}/wasm-tools-${WASM_TOOLS_VERSION}-${target}.tar.gz" -o /tmp/wasm-tools.tar.gz \
@@ -43,13 +47,17 @@ COPY --from=build /src/nightcore-api.cwasm ./nightcore-api.cwasm
 USER nightcore
 ENV TOKIO_WORKER_THREADS=2 HOME=/tmp
 EXPOSE 8000
+# Runtime environment (passed in, not baked into the image):
+#   PATREON_CLIENT_ID            required
+#   PATREON_CLIENT_SECRET        required
+#   PATREON_CAMPAIGN_ID          required for /patron
+#   PATREON_REDIRECT_URIS        required for /login (comma-separated exact URIs)
+#   PATREON_MIN_ENTITLED_CENTS   optional, default 0 (no minimum)
+#   PATREON_MOCK_ACTIVE          optional, only the exact value true
 # Concurrency safety: this guest keeps per-request state in process globals /
-# fixed scratch buffers ($r_*, $origin_*, $auth_*, 0x2000–0xC000). That is only
-# correct when at most one handle() runs per instance at a time.
-# WASIp2 already defaults to concurrent-reuse=1 (and cannot go higher); pin it
-# explicitly so a future wasmtime default change cannot silently race.
-# Serial reuse (>1) is OK with heap reset + immortal env cache, and is what
-# makes the env cache pay off across requests.
+# fixed scratch buffers. That is only correct when at most one handle() runs
+# per instance at a time. WASIp2 already defaults to concurrent-reuse=1; pin it.
+# Serial reuse is OK because request scratch is wiped and env lives in immortal slots.
 ENTRYPOINT ["/usr/local/bin/wasmtime", "serve", \
   "-S", "cli,inherit-env", \
   "--allow-precompiled", \

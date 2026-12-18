@@ -32,21 +32,18 @@ items:
       forwardAuthorizationHeader: false
 
   - info:
-      name: OAuth login - exchange code
+      name: OAuth state
       type: http
       seq: 2
     http:
       method: GET
-      url: http://localhost:8000/login
+      url: http://localhost:8000/oauth/state
       headers:
         - name: Origin
-          value: http://localhost:1337
+          value: http://localhost:3000
       params:
-        - name: code
-          value: "{{PATREON_AUTH_CODE}}"
-          type: query
-        - name: redirectUri
-          value: "{{PATREON_REDIRECT_URI}}"
+        - name: kind
+          value: p
           type: query
       auth: inherit
     settings:
@@ -137,7 +134,7 @@ items:
       forwardAuthorizationHeader: false
 
   - info:
-      name: Login negative - missing code
+      name: Login negative - GET is rejected
       type: http
       seq: 7
     http:
