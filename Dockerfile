@@ -52,7 +52,7 @@ EXPOSE 8000
 #   PATREON_CLIENT_SECRET        required
 #   PATREON_CAMPAIGN_ID          required for /patron
 #   PATREON_REDIRECT_URIS        required for /login (comma-separated exact URIs)
-#   PATREON_MIN_ENTITLED_CENTS   optional, default 0 (no minimum)
+#   PATREON_TIER_IDS             required for /patron (comma-separated tier ids)
 #   PATREON_MOCK_ACTIVE          optional, only the exact value true
 # Concurrency safety: this guest keeps per-request state in process globals /
 # fixed scratch buffers. That is only correct when at most one handle() runs

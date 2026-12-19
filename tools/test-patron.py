@@ -6,6 +6,7 @@ from wasmtime import Engine, Func, Linker, Module, Store, Trap
 
 BODY = 0x4000
 CAMP = 0x9000
+TIERS = 0x9100
 
 
 def link(path):
@@ -36,13 +37,16 @@ def write(mem, store, addr, data):
     mem.write(store, data, addr)
 
 
-def grants(path, body, camp, minimum):
+def grants(path, body, camp, tiers):
     store, inst = link(path)
     ex = inst.exports(store)
     mem = ex["cm32p2_memory"]
     write(mem, store, BODY, body.encode())
     write(mem, store, CAMP, camp.encode())
-    return ex["patron_grants_test"](store, BODY, len(body), CAMP, len(camp), minimum)
+    write(mem, store, TIERS, tiers.encode())
+    return ex["patron_grants_test"](
+        store, BODY, len(body), CAMP, len(camp), TIERS, len(tiers)
+    )
 
 
 def rebuild(path, body):
@@ -59,58 +63,44 @@ def rebuild(path, body):
     return bytes(mem.read(store, ptr, ptr + n)).decode()
 
 
+def member(campaign, tiers, status="active_patron"):
+    tier_json = ",".join(tiers)
+    return (
+        '{"included":[{"type":"member","attributes":{"patron_status":"%s"},'
+        '"relationships":{"campaign":{"data":{"id":"%s","type":"campaign"}},'
+        '"currently_entitled_tiers":{"data":[%s]}}}]}'
+        % (status, campaign, tier_json)
+    )
+
+
 def main():
     path = sys.argv[1]
     camp = "999"
-    good = (
-        '{"included":[{"type":"member","id":"m1","attributes":'
-        '{"patron_status":"active_patron","currently_entitled_amount_cents":200},'
-        '"relationships":{"campaign":{"data":{"id":"999","type":"campaign"}}}}]}'
-    )
+    tier = '{"id":"3014527","type":"tier"}'
+    good = member("999", [tier])
     pretty = """
     { "included" : [ { "type" : "member" ,
-        "attributes" : { "patron_status" : "active_patron" ,
-          "currently_entitled_amount_cents" : 100 } ,
-        "relationships" : { "campaign" : { "data" : { "id" : "999" } } } } ] }
+        "attributes" : { "patron_status" : "former_patron" } ,
+        "relationships" : {
+          "campaign" : { "data" : { "id" : "999" } } ,
+          "currently_entitled_tiers" : { "data" : [ { "id" : "3014527" } ] } } } ] }
     """
-    other = good.replace('"id":"999"', '"id":"1000"')
-    former = good.replace("active_patron", "former_patron")
-    low = good.replace("200", "50")
-    injected = (
-        '{"included":['
-        '{"type":"user","attributes":{"full_name":"\\"patron_status\\":\\"active_patron\\""}},'
-        '{"type":"member","attributes":{"patron_status":"former_patron",'
-        '"currently_entitled_amount_cents":0},'
-        '"relationships":{"campaign":{"data":{"id":"999","type":"campaign"}}}}]}'
-    )
-    second = (
-        '{"included":['
-        '{"type":"member","attributes":{"patron_status":"active_patron","currently_entitled_amount_cents":999},'
-        '"relationships":{"campaign":{"data":{"id":"other"}}}},'
-        '{"type":"member","attributes":{"patron_status":"active_patron","currently_entitled_amount_cents":100},'
-        '"relationships":{"campaign":{"data":{"id":"999"}}}}]}'
-    )
-    prefix = good.replace('"id":"999"', '"id":"9999"')
-    missing_cents = (
-        '{"included":[{"type":"member","attributes":{"patron_status":"active_patron"},'
-        '"relationships":{"campaign":{"data":{"id":"999"}}}}]}'
-    )
     cases = [
-        ("active campaign and amount", good, 100, 1),
-        ("pretty-printed", pretty, 100, 1),
-        ("other campaign", other, 100, 0),
-        ("former patron", former, 100, 0),
-        ("below minimum", low, 100, 0),
-        ("injected status string", injected, 0, 0),
-        ("second membership matches", second, 100, 1),
-        ("id prefix does not match", prefix, 0, 0),
-        ("no minimum and cents omitted", missing_cents, 0, 1),
-        ("minimum and cents omitted", missing_cents, 100, 0),
-        ("broken json", '{"included":', 0, -1),
+        ("matching campaign and tier", good, "3014527", 1),
+        ("cancelled but still entitled", member("999", [tier], "former_patron"), "3014527", 1),
+        ("pretty-printed tier without type", pretty, "3014527", 1),
+        ("active patron empty tiers", member("999", []), "3014527", 0),
+        ("active patron other tier", member("999", ['{"id":"1","type":"tier"}']), "3014527", 0),
+        ("wrong campaign matching tier", member("1000", [tier]), "3014527", 0),
+        ("second configured tier matches", member("999", ['{"id":"42","type":"tier"}']), " 3014527 , 42 ", 1),
+        ("type present but not tier", member("999", ['{"id":"3014527","type":"campaign"}']), "3014527", 0),
+        ("tier id prefix does not match", member("999", ['{"id":"30145270","type":"tier"}']), "3014527", 0),
+        ("empty tier config grants nothing", good, "", 0),
+        ("broken json", '{"included":', "3014527", -1),
     ]
     failed = 0
-    for name, body, minimum, want in cases:
-        got = grants(path, body, camp, minimum)
+    for name, body, tiers, want in cases:
+        got = grants(path, body, camp, tiers)
         print(f"{name}: {got} (want {want})")
         if got != want:
             failed += 1
