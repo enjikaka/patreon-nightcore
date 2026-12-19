@@ -8,31 +8,28 @@ component, run with `wasmtime serve` in Docker.
 ```sh
 docker build -t nightcore-patreon-wasm .
 docker run --rm -p 8000:8000 \
-  -e PATREON_CLIENT_ID=... \
-  -e PATREON_CLIENT_SECRET=... \
+  --env-file env.example \
   nightcore-patreon-wasm
 ```
 
 The container runs `wasmtime serve -S cli,inherit-env` so the guest can read
-environment variables.
+environment variables. See `env.example` for the full list.
 
-Optional local testing override:
-
-```sh
-PATREON_MOCK_ACTIVE=true
-```
-
-When set to a non-empty value, `GET /patron` returns `204` without calling
-Patreon. Do not set this in production.
+`PATREON_MOCK_ACTIVE` must be the exact string `true`. Then `GET /patron`
+returns `204` without calling Patreon. Do not set this in production.
 
 ## Routes
 
 | Route | Result |
 | --- | --- |
-| `GET /login?code=...&redirectUri=...` | exchanges an OAuth code for a Patreon access token and returns Patreon JSON |
+| `GET /oauth/state?kind=p` or `kind=r` | sets an HttpOnly `nc_oauth_state` cookie and returns `{"state":"p.…"}` or `{"state":"r.…"}`. `kind=p` is the popup flow, `kind=r` is a full-page redirect. Requires an allowlisted `Origin`. |
+| `POST /login` | exchanges an OAuth code. Body is `application/x-www-form-urlencoded` with `code`, `redirect_uri` (or `redirectUri`), `code_verifier`, and `state`. `state` must match the cookie. `redirect_uri` must be on `PATREON_REDIRECT_URIS`. The JSON response has `access_token`, `token_type`, `expires_in`, and `scope`, and never `refresh_token`. `Cache-Control: no-store`. |
+| `GET /login` | `405`. The code is not accepted on the query string. |
 | `GET /identity` | proxies the Patreon identity endpoint and returns Patreon JSON |
-| `GET /patron` | returns `204` for an active patron and `402` otherwise |
+| `GET /patron` | `204` only when Patreon returns HTTP 200 and an included member of `PATREON_CAMPAIGN_ID` has at least one `currently_entitled_tiers` id listed in `PATREON_TIER_IDS`. `patron_status` is not the grant signal: a cancelled member who is still entitled until period end is granted, and an `active_patron` on a free or other tier is rejected. Otherwise `402`. Missing campaign or tier config is `500`. A truncated or unreadable Patreon body is `502`. |
 | `OPTIONS *` | CORS preflight (`204`) |
+
+The nightcore.app frontend (`enjikaka/nightcore-app`, `src/js/helpers/patreon-auth.js`) has to call `GET /oauth/state` with `credentials: 'include'`, send that `state` to Patreon (it still starts with `p.` or `r.`), add PKCE (`code_challenge` / `S256`), and `POST /login` with the verifier and the same credentials. Until that ships, login against this server returns 405 or 400.
 
 CORS headers are only sent for these allowed origins:
 
